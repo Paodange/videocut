@@ -1,0 +1,2 @@
+"""VideoCut backend application package."""
+

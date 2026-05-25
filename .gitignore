@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# uv / virtual environments
+.venv/
+.uv-cache/
+.tmp/
+.npm-cache/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local configuration
+.env
+backend/.env
+
+# Local database
+*.db
+*.sqlite
+*.sqlite3
+
+# Media storage and generated artifacts
+storage/uploads/**
+storage/derived/**
+storage/exports/**
+!storage/uploads/.gitkeep
+!storage/uploads/published/.gitkeep
+!storage/uploads/raw/.gitkeep
+!storage/derived/.gitkeep
+!storage/derived/audio/.gitkeep
+!storage/derived/keyframes/.gitkeep
+!storage/derived/transcripts/.gitkeep
+!storage/derived/analysis/.gitkeep
+!storage/exports/.gitkeep
+
+# Release artifacts
+release/
+backend/build/
+backend/dist/
+backend/*.spec
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
