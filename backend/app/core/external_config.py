@@ -16,7 +16,7 @@ def load_external_config() -> dict[str, Any]:
     config_path = runtime_root() / "config" / "app.toml"
     if not config_path.exists():
         return {}
-    return tomllib.loads(config_path.read_text(encoding="utf-8"))
+    return tomllib.loads(config_path.read_bytes().decode("utf-8-sig"))
 
 
 def config_value(config: dict[str, Any], section: str, key: str, default: Any) -> Any:
@@ -45,4 +45,3 @@ def resolve_config_path(value: str | Path, base_dir: Path | None = None) -> Path
     if path.is_absolute():
         return path
     return (base_dir or runtime_root()) / path
-

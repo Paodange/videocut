@@ -17,6 +17,8 @@ $configDir = Join-Path $packageRoot "config"
 $toolBinDir = Join-Path $packageRoot "tools\ffmpeg\bin"
 $zipPath = Join-Path $releaseRoot "$PackageName.zip"
 
+Get-Process -Name $PackageName -ErrorAction SilentlyContinue | Stop-Process -Force
+
 Write-Host "Building frontend..."
 Push-Location $frontendDir
 npm run build
@@ -51,10 +53,14 @@ Copy-Item -Path (Join-Path $frontendDir "dist\*") -Destination $distDir -Recurse
 Copy-Item -LiteralPath (Join-Path $repoRoot "config\app.toml") -Destination $configDir
 
 $packageConfigPath = Join-Path $configDir "app.toml"
-(Get-Content $packageConfigPath) `
+$updatedConfig = (Get-Content $packageConfigPath) `
     -replace 'ffmpeg_path = "ffmpeg"', 'ffmpeg_path = "tools/ffmpeg/bin/ffmpeg.exe"' `
-    -replace 'ffprobe_path = "ffprobe"', 'ffprobe_path = "tools/ffmpeg/bin/ffprobe.exe"' |
-    Set-Content $packageConfigPath -Encoding UTF8
+    -replace 'ffprobe_path = "ffprobe"', 'ffprobe_path = "tools/ffmpeg/bin/ffprobe.exe"'
+[System.IO.File]::WriteAllLines(
+    $packageConfigPath,
+    $updatedConfig,
+    [System.Text.UTF8Encoding]::new($false)
+)
 
 if (-not $FfmpegBinDir) {
     $ffmpegCommand = Get-Command ffmpeg -ErrorAction SilentlyContinue
