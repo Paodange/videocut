@@ -20,17 +20,21 @@ import {
   VideoAsset,
   analyzePublished,
   analyzeRaw,
+  assetDownloadUrl,
   createEditVersions,
   createOptimizationReport,
   createStyleProfile,
+  editPlanDownloadUrl,
   importPerformance,
   listAssets,
   listEditVersions,
   listOptimizationReports,
   listPerformance,
   listStyleProfiles,
+  optimizationReportDownloadUrl,
   renderEditVersion,
   renderedVideoDownloadUrl,
+  styleProfileDownloadUrl,
   uploadAsset
 } from "./api";
 
@@ -175,6 +179,15 @@ export function App() {
             <BarChart3 size={16} />
             生成风格画像
           </button>
+          <ArtifactList
+            emptyText="暂无风格画像"
+            items={styleProfiles.slice(0, 3).map((profile) => ({
+              id: profile.id,
+              label: profile.id,
+              href: styleProfileDownloadUrl(profile.id),
+              action: "画像"
+            }))}
+          />
         </Panel>
 
         <Panel icon={<Film size={18} />} title="原始素材">
@@ -202,6 +215,7 @@ export function App() {
             <Scissors size={16} />
             生成片段清单
           </button>
+          <AssetList assets={rawAssets} selectedIds={new Set<string>()} />
         </Panel>
 
         <Panel icon={<Scissors size={18} />} title="剪辑方案">
@@ -267,6 +281,15 @@ export function App() {
           </button>
           <MetricRow label="表现记录" value={performanceRecords.length.toString()} />
           <MetricRow label="优化报告" value={reports.length.toString()} />
+          <ArtifactList
+            emptyText="暂无优化报告"
+            items={reports.slice(0, 4).map((report) => ({
+              id: report.id,
+              label: report.id,
+              href: optimizationReportDownloadUrl(report.id),
+              action: "报告"
+            }))}
+          />
         </Panel>
       </section>
     </main>
@@ -288,7 +311,7 @@ function Panel(props: { icon: React.ReactNode; title: string; children: React.Re
 function AssetList(props: {
   assets: VideoAsset[];
   selectedIds: Set<string>;
-  onToggle: (assetId: string) => void;
+  onToggle?: (assetId: string) => void;
 }) {
   return (
     <div className="list">
@@ -296,11 +319,20 @@ function AssetList(props: {
         <label className="list-item" key={asset.id}>
           <input
             checked={props.selectedIds.has(asset.id)}
+            disabled={!props.onToggle}
             type="checkbox"
-            onChange={() => props.onToggle(asset.id)}
+            onChange={() => props.onToggle?.(asset.id)}
           />
           <span>{asset.original_filename}</span>
           <small>{formatSize(asset.file_size)}</small>
+          <a
+            className="download-link compact"
+            href={assetDownloadUrl(asset.id)}
+            download
+            title="下载原始文件"
+          >
+            <Save size={14} />
+          </a>
         </label>
       ))}
       {props.assets.length === 0 ? <div className="empty">暂无视频</div> : null}
@@ -321,6 +353,14 @@ function VersionList(props: {
           <button disabled={version.status === "rendered"} onClick={() => props.onRender(version.id)}>
             渲染
           </button>
+          <a
+            className="download-link"
+            href={editPlanDownloadUrl(version.id)}
+            download
+            title="下载剪辑计划 JSON"
+          >
+            计划
+          </a>
           {version.status === "rendered" ? (
             <a
               className="download-link"
@@ -335,6 +375,26 @@ function VersionList(props: {
         </div>
       ))}
       {props.versions.length === 0 ? <div className="empty">暂无方案</div> : null}
+    </div>
+  );
+}
+
+function ArtifactList(props: {
+  emptyText: string;
+  items: Array<{ id: string; label: string; href: string; action: string }>;
+}) {
+  return (
+    <div className="list compact-list">
+      {props.items.map((item) => (
+        <div className="list-item artifact-item" key={item.id}>
+          <span>{item.label}</span>
+          <a className="download-link" href={item.href} download>
+            <Save size={14} />
+            {item.action}
+          </a>
+        </div>
+      ))}
+      {props.items.length === 0 ? <div className="empty">{props.emptyText}</div> : null}
     </div>
   );
 }

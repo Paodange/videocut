@@ -20,6 +20,14 @@ Return only valid JSON. Do not include markdown.
 Focus on actionable editing rules that can guide future automated mixed edits.
 """.strip()
 
+CLIP_SCORING_SYSTEM_PROMPT = """
+You are an expert short-video producer.
+Score raw footage segments for automated editing.
+Return only valid JSON. Do not include markdown.
+Only score clip IDs provided by the user.
+Use recommended_usage values: opening_candidate, body_candidate, cta_candidate, discard.
+""".strip()
+
 
 def build_edit_plan_prompt(
     profile: StyleProfile,
@@ -119,6 +127,46 @@ def build_style_profile_prompt(source_video_ids: list[str], analysis_artifacts: 
             "editing_rules": ["first 3 seconds must state a specific conflict"],
             "title_style": "short direct promise",
             "confidence": 0.7,
+        },
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def build_clip_scoring_prompt(clips: list[dict], goal: str) -> str:
+    """Build a compact prompt for raw clip scoring.
+
+    Args:
+        clips: Candidate clip dictionaries.
+        goal: User-defined editing goal.
+    """
+    payload = {
+        "goal": goal,
+        "candidate_clips": clips,
+        "required_output_shape": {
+            "clips": [
+                {
+                    "clip_id": "existing clip id",
+                    "scores": {
+                        "usable_score": 0.8,
+                        "hook_potential_score": 0.7,
+                        "clarity_score": 0.8,
+                        "speaker_energy_score": 0.7,
+                        "information_density_score": 0.8,
+                        "topic_relevance_score": 0.8,
+                        "novelty_score": 0.5,
+                        "trust_score": 0.8,
+                        "cta_potential_score": 0.4,
+                        "risk_score": 0.1,
+                    },
+                    "recommended_usage": "opening_candidate",
+                    "topic_tags": ["topic"],
+                    "selling_points": ["selling point"],
+                    "pain_points": ["pain point"],
+                    "key_quotes": ["short quote"],
+                    "problems": [],
+                    "reason": "brief reason",
+                }
+            ]
         },
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)

@@ -3,13 +3,18 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.storage import StorageManager
 from app.models.clip_segment import ClipSegment
 from app.models.video_asset import VideoAsset, VideoAssetType
+from app.services.llm.client import LlmError, OpenAICompatibleJsonClient
+from app.services.llm.prompts import CLIP_SCORING_SYSTEM_PROMPT, build_clip_scoring_prompt
+from app.services.llm.schemas import LlmClipAssessmentBatch
 from app.services.video_analysis import FFmpegMediaInspector, VideoAnalysisError
 
 
@@ -25,6 +30,7 @@ class RawClipAnalysisService:
         db: Session,
         storage_manager: StorageManager,
         inspector: FFmpegMediaInspector | None = None,
+        llm_client: OpenAICompatibleJsonClient | None = None,
         segment_seconds: int = 8,
     ) -> None:
         """Create a raw clip analysis service.
@@ -33,11 +39,13 @@ class RawClipAnalysisService:
             db: Active SQLAlchemy database session.
             storage_manager: Storage helper used to build artifact paths.
             inspector: Optional media metadata reader.
+            llm_client: Optional OpenAI-compatible JSON client.
             segment_seconds: Target segment duration for the MVP fixed-window splitter.
         """
         self.db = db
         self.storage_manager = storage_manager
         self.inspector = inspector or FFmpegMediaInspector()
+        self.llm_client = llm_client or OpenAICompatibleJsonClient()
         self.segment_seconds = segment_seconds
 
     def analyze(self, video_asset_id: str) -> tuple[Path, list[ClipSegment]]:
@@ -65,6 +73,7 @@ class RawClipAnalysisService:
             raise ClipAnalysisError("Could not determine raw footage duration.")
 
         segments = self._create_segments(asset.id, duration)
+        self._apply_llm_assessments(segments, goal="general")
         for segment in segments:
             self.db.add(segment)
         self.db.commit()
@@ -95,6 +104,7 @@ class RawClipAnalysisService:
             end = min(start + self.segment_seconds, duration)
             segments.append(
                 ClipSegment(
+                    id=str(uuid4()),
                     video_asset_id=video_asset_id,
                     start_time=round(start, 3),
                     end_time=round(end, 3),
@@ -107,6 +117,55 @@ class RawClipAnalysisService:
             start = end
             index += 1
         return segments
+
+    def _apply_llm_assessments(self, segments: list[ClipSegment], goal: str) -> None:
+        """Apply LLM clip assessments when enabled, falling back to rule scores on failure.
+
+        Args:
+            segments: Newly created unsaved clip segment records.
+            goal: Editing goal used for topic relevance scoring.
+        """
+        if not settings.llm_enabled:
+            return
+        try:
+            prompt = build_clip_scoring_prompt(self._clip_payloads(segments), goal)
+            response = self.llm_client.generate_json(CLIP_SCORING_SYSTEM_PROMPT, prompt)
+            batch = LlmClipAssessmentBatch.model_validate(response)
+            assessment_by_clip_id = {assessment.clip_id: assessment for assessment in batch.clips}
+            for segment in segments:
+                assessment = assessment_by_clip_id.get(segment.id)
+                if assessment is None:
+                    continue
+                segment.scores_json = json.dumps(
+                    {
+                        **assessment.scores.model_dump(mode="json"),
+                        "llm_reason": assessment.reason,
+                        "selling_points": assessment.selling_points,
+                        "pain_points": assessment.pain_points,
+                        "key_quotes": assessment.key_quotes,
+                        "problems": assessment.problems,
+                    },
+                    ensure_ascii=False,
+                )
+                segment.tags_json = json.dumps(assessment.topic_tags, ensure_ascii=False)
+                segment.recommended_usage = assessment.recommended_usage
+        except (LlmError, ValueError) as exc:
+            self._write_llm_fallback_log(str(exc))
+
+    def _clip_payloads(self, segments: list[ClipSegment]) -> list[dict]:
+        """Return compact clip dictionaries for LLM scoring."""
+        return [
+            {
+                "clip_id": segment.id,
+                "start_time": segment.start_time,
+                "end_time": segment.end_time,
+                "transcript": segment.transcript,
+                "scores": json.loads(segment.scores_json),
+                "tags": json.loads(segment.tags_json),
+                "recommended_usage": segment.recommended_usage,
+            }
+            for segment in segments
+        ]
 
     def _score_segment(self, index: int) -> dict[str, float]:
         """Return placeholder MVP scores for a segment index."""
@@ -171,3 +230,16 @@ class RawClipAnalysisService:
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _write_llm_fallback_log(self, error_message: str) -> None:
+        """Write a diagnostic log when LLM clip scoring falls back to rules."""
+        log_dir = self.storage_manager.analysis_dir / "llm_runs"
+        timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
+        log_path = log_dir / f"clip-scoring-fallback-{timestamp}.json"
+        payload = {
+            "error": error_message,
+            "fallback": "rule_based_clip_scoring",
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

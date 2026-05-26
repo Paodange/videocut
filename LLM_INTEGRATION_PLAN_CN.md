@@ -26,7 +26,11 @@
   - `steady_pace`
 - 优化报告使用简单统计规则生成建议。
 
-当前已完成第一阶段接入：剪辑方案生成可选使用 OpenAI-compatible API。
+当前已完成第一阶段接入：
+
+- 历史视频风格画像可选使用 OpenAI-compatible API。
+- 原始素材片段评分可选使用 OpenAI-compatible API。
+- 剪辑方案生成可选使用 OpenAI-compatible API。
 
 配置中开启：
 
@@ -38,7 +42,11 @@ base_url = "https://api.openai.com/v1"
 model = "gpt-4.1-mini"
 ```
 
-模型失败或输出校验失败时，会自动回退到规则化剪辑方案。
+模型失败或输出校验失败时，会自动回退：
+
+- 风格画像回退到统计版画像。
+- 原始素材片段评分回退到规则评分。
+- 剪辑方案回退到规则化剪辑方案。
 
 ## 2. 接入目标
 

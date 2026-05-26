@@ -47,6 +47,12 @@ button {
   text-decoration: none;
 }
 
+.download-link.compact {
+  min-height: 30px;
+  min-width: 34px;
+  padding: 5px 8px;
+}
+
 button:disabled {
   background: #a8b7b0;
   border-color: #a8b7b0;
@@ -169,6 +175,10 @@ select {
   min-height: 42px;
 }
 
+.compact-list {
+  gap: 6px;
+}
+
 .list-item {
   align-items: center;
   background: #f8faf8;
@@ -176,9 +186,13 @@ select {
   border-radius: 6px;
   display: grid;
   gap: 8px;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   min-height: 38px;
   padding: 8px;
+}
+
+.artifact-item {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .list-item span {

@@ -276,9 +276,13 @@ To build with AI dependencies included:
 This can make the package much larger, especially when local Whisper models are bundled or
 downloaded at runtime.
 
-## LLM Edit Planning
+## LLM Style Analysis and Edit Planning
 
-The first LLM integration point is candidate edit plan generation.
+LLM integration currently covers:
+
+- Historical video style profile generation.
+- Raw clip scoring.
+- Candidate edit plan generation.
 
 Enable it in `config/app.toml`:
 
@@ -295,6 +299,8 @@ max_retries = 2
 Behavior:
 
 - The app calls an OpenAI-compatible `/chat/completions` API.
-- The model must return structured JSON.
+- The model must return structured JSON for style profiles, clip scores, and edit plans.
 - Output is validated before rendering.
-- If the LLM call fails or returns invalid JSON, the system automatically falls back to the current rule-based edit planner.
+- If the style profile LLM call fails, the system falls back to the current statistical style profile.
+- If the clip scoring LLM call fails, the system falls back to the current rule-based clip scores.
+- If the edit planning LLM call fails, the system falls back to the current rule-based edit planner.

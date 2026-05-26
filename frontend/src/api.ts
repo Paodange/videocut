@@ -73,6 +73,10 @@ export async function listAssets(assetType?: AssetType): Promise<VideoAsset[]> {
   return request<VideoAsset[]>(`/assets${query}`);
 }
 
+export function assetDownloadUrl(assetId: string): string {
+  return `/api/v1/assets/${assetId}/download`;
+}
+
 export async function analyzePublished(assetId: string): Promise<void> {
   await request(`/analysis/published/${assetId}`, { method: "POST" });
 }
@@ -87,6 +91,10 @@ export async function createStyleProfile(assetIds: string[]): Promise<StyleProfi
 
 export async function listStyleProfiles(): Promise<StyleProfile[]> {
   return request<StyleProfile[]>("/style-profiles");
+}
+
+export function styleProfileDownloadUrl(profileId: string): string {
+  return `/api/v1/style-profiles/${profileId}/download`;
 }
 
 export async function analyzeRaw(assetId: string): Promise<{ segments: ClipSegment[] }> {
@@ -121,6 +129,10 @@ export function renderedVideoDownloadUrl(versionId: string): string {
   return `/api/v1/edit-versions/${versionId}/download`;
 }
 
+export function editPlanDownloadUrl(versionId: string): string {
+  return `/api/v1/edit-versions/${versionId}/plan`;
+}
+
 export async function importPerformance(file: File): Promise<{ imported_count: number }> {
   const formData = new FormData();
   formData.append("file", file);
@@ -146,4 +158,8 @@ export async function createOptimizationReport(
 
 export async function listOptimizationReports(): Promise<OptimizationReport[]> {
   return request<OptimizationReport[]>("/optimization-reports");
+}
+
+export function optimizationReportDownloadUrl(reportId: string): string {
+  return `/api/v1/optimization-reports/${reportId}/download`;
 }

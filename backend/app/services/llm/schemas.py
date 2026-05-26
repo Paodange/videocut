@@ -58,3 +58,44 @@ class LlmStyleProfile(BaseModel):
     editing_rules: list[str] = Field(description="Actionable editing rules for future videos.")
     title_style: str = Field(description="Suggested title style based on historical videos.")
     confidence: float = Field(description="Confidence score from 0 to 1.", ge=0, le=1)
+
+
+class LlmClipScores(BaseModel):
+    """LLM-generated score set for one raw clip segment."""
+
+    usable_score: float = Field(description="Whether the clip is usable.", ge=0, le=1)
+    hook_potential_score: float = Field(description="Opening hook potential.", ge=0, le=1)
+    clarity_score: float = Field(description="Expression clarity.", ge=0, le=1)
+    speaker_energy_score: float = Field(description="Speaker energy.", ge=0, le=1)
+    information_density_score: float = Field(description="Information density.", ge=0, le=1)
+    topic_relevance_score: float = Field(description="Relevance to the batch goal.", ge=0, le=1)
+    novelty_score: float = Field(description="Novelty or contrarian value.", ge=0, le=1)
+    trust_score: float = Field(description="Perceived credibility.", ge=0, le=1)
+    cta_potential_score: float = Field(description="Call-to-action potential.", ge=0, le=1)
+    risk_score: float = Field(
+        description="Risk from low quality, sensitive claims, or waste.",
+        ge=0,
+        le=1,
+    )
+
+
+class LlmClipAssessment(BaseModel):
+    """LLM assessment for one raw clip segment."""
+
+    clip_id: str = Field(description="Existing clip segment ID.")
+    scores: LlmClipScores = Field(description="Clip score set.")
+    recommended_usage: str = Field(
+        description="opening_candidate/body_candidate/cta_candidate/discard"
+    )
+    topic_tags: list[str] = Field(description="Topic tags.")
+    selling_points: list[str] = Field(description="Selling points found in the clip.")
+    pain_points: list[str] = Field(description="Pain points found in the clip.")
+    key_quotes: list[str] = Field(description="Short quotable phrases.")
+    problems: list[str] = Field(description="Detected issues.")
+    reason: str = Field(description="Brief scoring reason.")
+
+
+class LlmClipAssessmentBatch(BaseModel):
+    """Batch of LLM clip assessments."""
+
+    clips: list[LlmClipAssessment] = Field(description="Assessed clips.")
