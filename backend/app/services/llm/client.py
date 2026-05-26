@@ -1,6 +1,9 @@
 """OpenAI-compatible LLM client."""
 
+import base64
 import json
+import mimetypes
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -59,7 +62,57 @@ class OpenAICompatibleJsonClient:
                 last_error = exc
         raise LlmError(f"LLM request failed: {last_error}") from last_error
 
+    def generate_json_with_images(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        image_paths: list[Path],
+    ) -> dict[str, Any]:
+        """Generate a JSON object from text plus local images.
+
+        Args:
+            system_prompt: System instruction for the model.
+            user_prompt: User content for the model.
+            image_paths: Local image paths to send as base64 data URLs.
+
+        Raises:
+            LlmError: Raised when configuration, request, or JSON parsing fails.
+        """
+        if not self.api_key:
+            raise LlmError("LLM API key is not configured.")
+
+        content: list[dict[str, Any]] = [{"type": "text", "text": user_prompt}]
+        for image_path in image_paths:
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": self._image_data_url(image_path)},
+                }
+            )
+
+        last_error: Exception | None = None
+        for _ in range(max(self.max_retries, 1)):
+            try:
+                return self._request_json_from_messages(
+                    [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": content},
+                    ]
+                )
+            except (httpx.HTTPError, json.JSONDecodeError, KeyError, LlmError) as exc:
+                last_error = exc
+        raise LlmError(f"LLM vision request failed: {last_error}") from last_error
+
     def _request_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        """Perform one OpenAI-compatible chat completion request."""
+        return self._request_json_from_messages(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
+        )
+
+    def _request_json_from_messages(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         """Perform one OpenAI-compatible chat completion request."""
         response = httpx.post(
             f"{self.base_url}/chat/completions",
@@ -69,10 +122,7 @@ class OpenAICompatibleJsonClient:
             },
             json={
                 "model": self.model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
+                "messages": messages,
                 "temperature": 0.2,
                 "response_format": {"type": "json_object"},
             },
@@ -88,3 +138,8 @@ class OpenAICompatibleJsonClient:
             raise LlmError("LLM response JSON is not an object.")
         return parsed
 
+    def _image_data_url(self, image_path: Path) -> str:
+        """Encode a local image as a data URL for OpenAI-compatible vision APIs."""
+        mime_type = mimetypes.guess_type(image_path.name)[0] or "image/jpeg"
+        data = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        return f"data:{mime_type};base64,{data}"

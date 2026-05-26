@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
@@ -14,6 +15,11 @@ from app.core.storage import StorageManager
 from app.models.video_analysis import VideoAnalysis, VideoAnalysisStatus
 from app.models.video_asset import VideoAsset, VideoAssetType
 from app.schemas.video_analysis import VideoAnalysisArtifact
+from app.services.llm.client import LlmError, OpenAICompatibleJsonClient
+from app.services.llm.prompts import (
+    KEYFRAME_VISION_SYSTEM_PROMPT,
+    build_keyframe_vision_prompt,
+)
 
 
 class VideoAnalysisError(RuntimeError):
@@ -162,14 +168,40 @@ class FasterWhisperTranscriber:
             ) from exc
 
         model = WhisperModel(self.model_name, device="auto", compute_type="auto")
-        segments, info = model.transcribe(str(audio_path), vad_filter=True)
+        segments, info = model.transcribe(
+            str(audio_path),
+            vad_filter=True,
+            beam_size=5,
+            word_timestamps=True,
+            initial_prompt="这是一条中文短视频口播内容，请准确转写口语、数字、产品名和行动号召。",
+        )
+        segment_payloads = [
+            {
+                "start": round(segment.start, 3),
+                "end": round(segment.end, 3),
+                "text": segment.text.strip(),
+                "words": [
+                    {
+                        "start": round(word.start, 3),
+                        "end": round(word.end, 3),
+                        "word": word.word.strip(),
+                        "probability": round(word.probability, 4),
+                    }
+                    for word in (segment.words or [])
+                ],
+            }
+            for segment in segments
+        ]
+        full_text = " ".join(segment["text"] for segment in segment_payloads if segment["text"])
         payload = {
             "language": info.language,
             "language_probability": info.language_probability,
-            "segments": [
-                {"start": segment.start, "end": segment.end, "text": segment.text.strip()}
-                for segment in segments
-            ],
+            "duration_seconds": segment_payloads[-1]["end"] if segment_payloads else 0,
+            "segment_count": len(segment_payloads),
+            "full_text": full_text,
+            "opening_text": self._window_text(segment_payloads, 0, 3),
+            "ending_text": self._ending_text(segment_payloads, window_seconds=3),
+            "segments": segment_payloads,
         }
         transcript_path.parent.mkdir(parents=True, exist_ok=True)
         transcript_path.write_text(
@@ -177,6 +209,83 @@ class FasterWhisperTranscriber:
             encoding="utf-8",
         )
         return transcript_path
+
+    def _window_text(self, segments: list[dict], start: float, end: float) -> str:
+        """Return transcript text that overlaps a time window."""
+        return " ".join(
+            str(segment["text"])
+            for segment in segments
+            if float(segment["end"]) > start and float(segment["start"]) < end
+        ).strip()
+
+    def _ending_text(self, segments: list[dict], window_seconds: float) -> str:
+        """Return transcript text from the final window of the transcript."""
+        if not segments:
+            return ""
+        end_time = float(segments[-1]["end"])
+        return self._window_text(segments, max(0, end_time - window_seconds), end_time)
+
+
+class KeyframeVisionAnalyzer:
+    """Analyze sampled keyframes with an OpenAI-compatible vision model."""
+
+    def __init__(
+        self,
+        llm_client: OpenAICompatibleJsonClient | None = None,
+        max_frames: int = 6,
+    ) -> None:
+        """Create a keyframe vision analyzer.
+
+        Args:
+            llm_client: Optional OpenAI-compatible JSON client.
+            max_frames: Maximum keyframes sent to the model.
+        """
+        self.llm_client = llm_client or OpenAICompatibleJsonClient()
+        self.max_frames = max_frames
+
+    def analyze(
+        self,
+        video_asset_id: str,
+        keyframe_paths: list[Path],
+        output_path: Path,
+    ) -> Path | None:
+        """Analyze keyframes and write a visual summary JSON artifact.
+
+        Args:
+            video_asset_id: Historical video asset ID.
+            keyframe_paths: Extracted keyframe image paths.
+            output_path: Destination visual analysis JSON path.
+        """
+        if not settings.enable_visual_analysis or not settings.llm_enabled:
+            return None
+        selected_paths = keyframe_paths[: self.max_frames]
+        if not selected_paths:
+            return None
+        prompt = build_keyframe_vision_prompt(video_asset_id, len(selected_paths))
+        try:
+            response = self.llm_client.generate_json_with_images(
+                KEYFRAME_VISION_SYSTEM_PROMPT,
+                prompt,
+                selected_paths,
+            )
+            payload = {
+                "video_asset_id": video_asset_id,
+                "keyframes": [str(path) for path in selected_paths],
+                "generated_by": "llm_vision",
+                "visual_summary": response,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        except (LlmError, OSError, ValueError) as exc:
+            payload = {
+                "video_asset_id": video_asset_id,
+                "keyframes": [str(path) for path in selected_paths],
+                "generated_by": "llm_vision",
+                "error": str(exc),
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return output_path
 
 
 class PySceneDetectSceneDetector:
@@ -233,6 +342,7 @@ class PublishedVideoAnalysisService:
         extractor: FFmpegArtifactExtractor | None = None,
         transcriber: FasterWhisperTranscriber | None = None,
         scene_detector: PySceneDetectSceneDetector | None = None,
+        visual_analyzer: KeyframeVisionAnalyzer | None = None,
     ) -> None:
         """Create a published video analysis service.
 
@@ -243,6 +353,7 @@ class PublishedVideoAnalysisService:
             extractor: Optional media artifact extractor.
             transcriber: Optional audio transcriber.
             scene_detector: Optional scene boundary detector.
+            visual_analyzer: Optional keyframe visual analyzer.
         """
         self.db = db
         self.storage_manager = storage_manager
@@ -250,6 +361,7 @@ class PublishedVideoAnalysisService:
         self.extractor = extractor or FFmpegArtifactExtractor()
         self.transcriber = transcriber or FasterWhisperTranscriber()
         self.scene_detector = scene_detector or PySceneDetectSceneDetector()
+        self.visual_analyzer = visual_analyzer or KeyframeVisionAnalyzer()
 
     def analyze(self, video_asset_id: str) -> VideoAnalysis:
         """Analyze a published video asset and persist the result.
@@ -275,8 +387,10 @@ class PublishedVideoAnalysisService:
             self.storage_manager.transcripts_dir / f"{analysis_id}.transcript.json"
         )
         scene_json_path = self.storage_manager.analysis_dir / f"{analysis_id}.scenes.json"
+        visual_json_path = self.storage_manager.analysis_dir / f"{analysis_id}.visual.json"
 
         try:
+            warnings: list[str] = []
             probe_data = self.inspector.probe(source_path)
             media_summary = self._summarize_probe(probe_data)
             extracted_audio_path = (
@@ -284,13 +398,30 @@ class PublishedVideoAnalysisService:
                 if media_summary["has_audio"]
                 else None
             )
-            transcript_path = (
-                self.transcriber.transcribe(extracted_audio_path, transcript_json_path)
-                if extracted_audio_path
-                else None
+            transcript_path = self._run_optional_step(
+                "transcription",
+                lambda: (
+                    self.transcriber.transcribe(extracted_audio_path, transcript_json_path)
+                    if extracted_audio_path
+                    else None
+                ),
+                warnings,
             )
-            scene_detection_path = self.scene_detector.detect(source_path, scene_json_path)
             keyframes = self.extractor.extract_keyframes(source_path, keyframes_dir)
+            scene_detection_path = self._run_optional_step(
+                "scene detection",
+                lambda: self.scene_detector.detect(source_path, scene_json_path),
+                warnings,
+            )
+            visual_analysis_path = self._run_optional_step(
+                "keyframe visual analysis",
+                lambda: self.visual_analyzer.analyze(
+                    asset.id,
+                    keyframes,
+                    visual_json_path,
+                ),
+                warnings,
+            )
             artifact = VideoAnalysisArtifact(
                 video_asset_id=asset.id,
                 source_file_path=str(source_path),
@@ -304,7 +435,11 @@ class PublishedVideoAnalysisService:
                 scene_detection_json_path=(
                     str(scene_detection_path) if scene_detection_path else None
                 ),
+                visual_analysis_json_path=(
+                    str(visual_analysis_path) if visual_analysis_path else None
+                ),
                 keyframes=[str(path) for path in keyframes],
+                warnings=warnings,
                 created_at=datetime.now(UTC),
             )
             self._write_json(analysis_json_path, artifact.model_dump(mode="json"))
@@ -338,6 +473,26 @@ class PublishedVideoAnalysisService:
         self.db.commit()
         self.db.refresh(analysis)
         return analysis
+
+    def _run_optional_step(
+        self,
+        step_name: str,
+        operation: Callable[[], Path | None],
+        warnings: list[str],
+    ) -> Path | None:
+        """Run an optional media-analysis step without failing the whole analysis.
+
+        Args:
+            step_name: Human-readable optional step name.
+            operation: Zero-argument callable returning an optional artifact path.
+            warnings: Warning list appended when the step fails.
+        """
+        try:
+            result = operation()
+        except Exception as exc:
+            warnings.append(f"{step_name} skipped: {exc}")
+            return None
+        return result if isinstance(result, Path) else None
 
     def list_analyses(self, video_asset_id: str | None = None) -> list[VideoAnalysis]:
         """Return video analysis records, optionally filtered by asset ID.

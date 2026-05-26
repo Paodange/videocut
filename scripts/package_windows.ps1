@@ -1,8 +1,7 @@
 param(
     [string]$OutputDir = "release",
     [string]$PackageName = "VideoCut",
-    [string]$FfmpegBinDir = "",
-    [switch]$IncludeAi
+    [string]$FfmpegBinDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,11 +28,7 @@ Push-Location $backendDir
 $env:UV_CACHE_DIR = Join-Path $repoRoot ".uv-cache"
 $env:TMP = Join-Path $repoRoot ".tmp"
 $env:TEMP = Join-Path $repoRoot ".tmp"
-if ($IncludeAi) {
-    uv sync --python 3.13 --extra ai
-} else {
-    uv sync --python 3.13
-}
+uv sync --python 3.13
 uv run pyinstaller `
     --noconfirm `
     --clean `

@@ -53,7 +53,7 @@ def create_edit_versions(
     try:
         versions = service.create_candidate_plans(
             style_profile_id=request.style_profile_id,
-            raw_video_asset_id=request.raw_video_asset_id,
+            raw_video_asset_ids=request.selected_raw_video_asset_ids(),
             goal=request.goal,
         )
     except EditPlanningError as exc:

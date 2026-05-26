@@ -45,6 +45,7 @@ class Settings(BaseSettings):
         transcription_model: faster-whisper model name or local model path.
         enable_transcription: Whether to run transcription during video analysis.
         enable_scene_detection: Whether to run PySceneDetect during video analysis.
+        enable_visual_analysis: Whether to run LLM keyframe visual analysis.
         llm_enabled: Whether LLM-assisted planning is enabled.
         llm_api_key: OpenAI-compatible API key.
         llm_base_url: OpenAI-compatible API base URL.
@@ -97,6 +98,9 @@ class Settings(BaseSettings):
     )
     enable_scene_detection: bool = bool(
         config_value(external_config, "ai", "enable_scene_detection", False)
+    )
+    enable_visual_analysis: bool = bool(
+        config_value(external_config, "ai", "enable_visual_analysis", False)
     )
     llm_enabled: bool = bool(config_value(external_config, "llm", "enabled", False))
     llm_api_key: str = config_value(external_config, "llm", "api_key", "")

@@ -74,18 +74,21 @@ class FakeStyleProfileLlmClient:
             user_prompt: User prompt containing historical video artifacts.
         """
         return {
-            "opening_hook_types": ["痛点开头", "反常识开头"],
-            "pacing": "前三秒高密度，之后硬切推进。",
-            "subtitle_style": {
-                "position": "bottom",
-                "density": "high",
-                "tone": "短句强调",
+            "analysis_summary": "账号风格偏口播和强痛点开头。",
+            "reusable_style": {
+                "hooks": ["痛点开头", "反常识开头"],
+                "editing_pace": "前三秒高密度，之后硬切推进。",
+                "caption_style": {
+                    "position": "bottom",
+                    "density": "high",
+                    "tone": "短句强调",
+                },
+                "visual_style": ["近景口播", "硬切", "重点词强调"],
+                "ctas": ["评论区引导"],
+                "structure": ["hook", "problem", "solution", "cta"],
+                "rules": ["开头 3 秒必须抛出具体冲突。"],
+                "headline_style": "直接承诺收益",
             },
-            "visual_style_notes": ["近景口播", "硬切", "重点词强调"],
-            "cta_patterns": ["评论区引导"],
-            "content_structure": ["hook", "problem", "solution", "cta"],
-            "editing_rules": ["开头 3 秒必须抛出具体冲突。"],
-            "title_style": "直接承诺收益",
             "confidence": 0.82,
         }
 
@@ -101,6 +104,33 @@ class FailingStyleProfileLlmClient:
             user_prompt: User prompt containing historical video artifacts.
         """
         raise LlmError("style profile boom")
+
+
+class EmptyStyleProfileLlmClient:
+    """LLM client test double returning a structurally valid but useless profile."""
+
+    def generate_json(self, system_prompt: str, user_prompt: str) -> dict:
+        """Return an empty style profile payload.
+
+        Args:
+            system_prompt: System prompt.
+            user_prompt: User prompt containing historical video artifacts.
+        """
+        return {
+            "opening_hook_types": [],
+            "pacing": "",
+            "subtitle_style": {
+                "position": "bottom",
+                "density": "medium",
+                "tone": "direct",
+            },
+            "visual_style_notes": [],
+            "cta_patterns": [],
+            "content_structure": [],
+            "editing_rules": [],
+            "title_style": "",
+            "confidence": 0.5,
+        }
 
 
 def test_create_llm_style_profile(monkeypatch, isolated_app: None) -> None:
@@ -149,6 +179,32 @@ def test_create_style_profile_falls_back_when_llm_fails(
             artifact = json.loads(Path(profile["profile_json_path"]).read_text("utf-8"))
             assert "generated_by" not in artifact
             assert artifact["average_duration_seconds"] == 12.5
+    finally:
+        settings.llm_enabled = original_enabled
+
+
+def test_create_style_profile_falls_back_when_llm_profile_is_empty(
+    monkeypatch,
+    isolated_app: None,
+) -> None:
+    """Empty LLM profiles should not be accepted as useful LLM output."""
+    _patch_analysis_service(monkeypatch)
+    _patch_style_profile_service(monkeypatch, EmptyStyleProfileLlmClient())
+    original_enabled = settings.llm_enabled
+    settings.llm_enabled = True
+
+    try:
+        with TestClient(app) as client:
+            asset_id = _create_analyzed_published_asset(client)
+            profile_response = client.post(
+                "/api/v1/style-profiles",
+                json={"video_asset_ids": [asset_id]},
+            )
+            assert profile_response.status_code == 201
+            profile = profile_response.json()
+            artifact = json.loads(Path(profile["profile_json_path"]).read_text("utf-8"))
+            assert "generated_by" not in artifact
+            assert artifact["editing_notes"]
     finally:
         settings.llm_enabled = original_enabled
 

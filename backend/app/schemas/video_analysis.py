@@ -37,5 +37,12 @@ class VideoAnalysisArtifact(BaseModel):
     scene_detection_json_path: str | None = Field(
         description="Scene detection JSON path, when available."
     )
+    visual_analysis_json_path: str | None = Field(
+        description="LLM keyframe visual analysis JSON path, when available."
+    )
     keyframes: list[str] = Field(description="Extracted keyframe image paths.")
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Non-fatal analysis warnings for optional adapters.",
+    )
     created_at: datetime = Field(description="Artifact creation time.")

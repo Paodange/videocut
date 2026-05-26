@@ -7,6 +7,10 @@ class LlmClipSelection(BaseModel):
     """Clip selection produced by an LLM edit planner."""
 
     clip_id: str = Field(description="Existing clip segment ID selected for the edit.")
+    video_asset_id: str | None = Field(
+        default=None,
+        description="Raw video asset ID that owns the selected clip.",
+    )
     start_time: float = Field(description="Clip start time in seconds.")
     end_time: float = Field(description="Clip end time in seconds.")
     recommended_usage: str = Field(description="Recommended role for this clip.")

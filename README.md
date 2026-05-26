@@ -29,19 +29,85 @@ Implemented:
 - Python 3.13
 - uv
 
+## Frontend Runtime
+
+- Node.js 24+
+- npm 11+
+
 ## Start Backend
 
 ```bash
 cd backend
 uv sync
-uv run uvicorn app.main:app --reload
+uv run python -m app.dev
 ```
 
-Default API base URL:
+`app.dev` reads `config/app.toml`, including `[server].port`.
+
+Default API base URL when `port = 8000`:
 
 ```text
 http://127.0.0.1:8000/api/v1
 ```
+
+## Start Frontend
+
+Start the frontend development server in another terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev -- --port 5173
+```
+
+Default frontend URL:
+
+```text
+http://127.0.0.1:5173
+```
+
+During development, the Vite dev server proxies `/api` requests to:
+
+```text
+http://127.0.0.1:8000
+```
+
+If `config/app.toml` uses another backend port, set `VITE_API_TARGET` before starting the frontend:
+
+```powershell
+$env:VITE_API_TARGET = "http://127.0.0.1:8001"
+npm run dev -- --port 5173
+```
+
+So the usual local development startup order is:
+
+```bash
+# terminal 1
+cd backend
+uv run python -m app.dev
+
+# terminal 2
+cd frontend
+npm run dev -- --port 5173
+```
+
+## Runtime Diagnostics
+
+Check which configuration the running backend process actually loaded:
+
+```bash
+curl http://127.0.0.1:8000/api/v1/runtime/config
+```
+
+If the backend is running on another port, replace `8000`.
+
+Run a one-off LLM connectivity check:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/runtime/llm-check
+```
+
+This endpoint does not return the API key.
 
 ## Health Check
 
@@ -264,17 +330,12 @@ Transcription and scene detection are implemented as optional adapters:
 [ai]
 enable_transcription = false
 enable_scene_detection = false
+enable_visual_analysis = false
 transcription_model = "small"
 ```
 
-To build with AI dependencies included:
-
-```powershell
-.\scripts\package_windows.ps1 -IncludeAi
-```
-
-This can make the package much larger, especially when local Whisper models are bundled or
-downloaded at runtime.
+The package includes the Python dependencies needed for transcription and scene detection.
+Whisper models may still be downloaded by `faster-whisper` the first time a configured model is used.
 
 ## LLM Style Analysis and Edit Planning
 

@@ -44,14 +44,14 @@ class EditPlanningService:
     def create_candidate_plans(
         self,
         style_profile_id: str,
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         goal: str,
     ) -> list[EditVersion]:
         """Generate three candidate edit plans.
 
         Args:
             style_profile_id: Style profile ID to guide planning.
-            raw_video_asset_id: Raw video asset ID whose segments should be used.
+            raw_video_asset_ids: Raw video asset IDs whose segments should be mixed.
             goal: User-defined goal for this editing batch.
 
         Raises:
@@ -60,14 +60,16 @@ class EditPlanningService:
         profile = self.db.get(StyleProfile, style_profile_id)
         if profile is None:
             raise EditPlanningError("Style profile not found.")
+        if not raw_video_asset_ids:
+            raise EditPlanningError("At least one raw video asset ID is required.")
 
-        clips = self._list_clips(raw_video_asset_id)
+        clips = self._list_clips(raw_video_asset_ids)
         if not clips:
-            raise EditPlanningError("No clip segments found for the raw video asset.")
+            raise EditPlanningError("No clip segments found for the selected raw video assets.")
 
-        versions = self._create_llm_versions(profile, clips, raw_video_asset_id, goal)
+        versions = self._create_llm_versions(profile, clips, raw_video_asset_ids, goal)
         if versions is None:
-            versions = self._create_rule_versions(profile, clips, raw_video_asset_id, goal)
+            versions = self._create_rule_versions(profile, clips, raw_video_asset_ids, goal)
         self.db.add_all(versions)
         self.db.commit()
         for version in versions:
@@ -97,7 +99,7 @@ class EditPlanningService:
         self,
         profile: StyleProfile,
         clips: list[ClipSegment],
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         goal: str,
     ) -> list[EditVersion]:
         """Create deterministic fallback edit versions."""
@@ -107,7 +109,7 @@ class EditPlanningService:
             ("steady_pace", "Steady pacing version"),
         ]
         return [
-            self._create_version(profile, clips, raw_video_asset_id, goal, strategy, label)
+            self._create_version(profile, clips, raw_video_asset_ids, goal, strategy, label)
             for strategy, label in strategies
         ]
 
@@ -115,7 +117,7 @@ class EditPlanningService:
         self,
         profile: StyleProfile,
         clips: list[ClipSegment],
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         goal: str,
     ) -> list[EditVersion] | None:
         """Create LLM-generated edit versions when enabled.
@@ -129,11 +131,11 @@ class EditPlanningService:
             profile_artifact = self._read_json(Path(profile.profile_json_path))
             prompt = build_edit_plan_prompt(profile, profile_artifact, clips[:12], goal)
             response = self.llm_client.generate_json(EDIT_PLAN_SYSTEM_PROMPT, prompt)
-            batch = LlmEditPlanBatch.model_validate(response)
+            batch = LlmEditPlanBatch.model_validate(self._extract_edit_plan_batch(response))
             return [
                 self._create_version_from_llm_plan(
                     profile=profile,
-                    raw_video_asset_id=raw_video_asset_id,
+                    raw_video_asset_ids=raw_video_asset_ids,
                     goal=goal,
                     plan=plan,
                     clips=clips,
@@ -141,14 +143,32 @@ class EditPlanningService:
                 for plan in batch.plans
             ]
         except (LlmError, ValueError, OSError) as exc:
-            self._write_llm_fallback_log(profile.id, raw_video_asset_id, str(exc))
+            self._write_llm_fallback_log(profile.id, raw_video_asset_ids, str(exc))
             return None
+
+    def _extract_edit_plan_batch(self, response: dict) -> dict:
+        """Return the edit plan batch from common LLM JSON shapes.
+
+        Args:
+            response: Parsed JSON object returned by the LLM.
+        """
+        plans = response.get("plans")
+        if isinstance(plans, list):
+            return response
+        for key in ("edit_plans", "candidate_plans", "versions"):
+            nested = response.get(key)
+            if isinstance(nested, list):
+                return {"plans": nested}
+        batch = response.get("batch")
+        if isinstance(batch, dict):
+            return self._extract_edit_plan_batch(batch)
+        return response
 
     def _create_version(
         self,
         profile: StyleProfile,
         clips: list[ClipSegment],
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         goal: str,
         strategy: str,
         label: str,
@@ -160,7 +180,7 @@ class EditPlanningService:
         plan = self._build_plan(
             version_id=version_id,
             profile=profile,
-            raw_video_asset_id=raw_video_asset_id,
+            raw_video_asset_ids=raw_video_asset_ids,
             selected_clips=selected_clips,
             goal=goal,
             strategy=strategy,
@@ -181,7 +201,7 @@ class EditPlanningService:
     def _create_version_from_llm_plan(
         self,
         profile: StyleProfile,
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         goal: str,
         plan: LlmEditPlan,
         clips: list[ClipSegment],
@@ -189,27 +209,42 @@ class EditPlanningService:
         """Create one edit version from a validated LLM edit plan."""
         clip_by_id = {clip.id: clip for clip in clips}
         selected_clip_ids = [selection.clip_id for selection in plan.clip_sequence]
+        selected_video_asset_ids: set[str] = set()
         for selection in plan.clip_sequence:
             clip = clip_by_id.get(selection.clip_id)
             if clip is None:
                 raise ValueError(f"LLM selected unknown clip ID: {selection.clip_id}")
+            selected_video_asset_ids.add(clip.video_asset_id)
             if selection.start_time < clip.start_time or selection.end_time > clip.end_time:
                 raise ValueError(f"LLM selected time range outside clip: {selection.clip_id}")
             if selection.end_time <= selection.start_time:
                 raise ValueError(f"LLM selected invalid time range: {selection.clip_id}")
+            if selection.video_asset_id and selection.video_asset_id != clip.video_asset_id:
+                raise ValueError(f"LLM selected mismatched video asset: {selection.clip_id}")
+        if len(raw_video_asset_ids) > 1 and len(selected_video_asset_ids) < 2:
+            raise ValueError("LLM plan did not mix clips from multiple raw videos.")
+        if len(clips) > 1 and len(set(selected_clip_ids)) < min(2, len(selected_clip_ids)):
+            raise ValueError("LLM plan repeats the same clip too much.")
 
         version_id = self._build_version_id(f"llm-{plan.strategy}")
         plan_path = self.storage_manager.analysis_dir / f"{version_id}.edit_plan.json"
         plan_payload = {
             "version_id": version_id,
             "style_profile_id": profile.id,
-            "raw_video_asset_id": raw_video_asset_id,
+            "raw_video_asset_id": raw_video_asset_ids[0],
+            "raw_video_asset_ids": raw_video_asset_ids,
             "strategy": plan.strategy,
             "label": plan.label,
             "goal": goal,
             "target_duration": plan.target_duration,
             "hook_text": plan.hook_text,
-            "clip_sequence": [selection.model_dump() for selection in plan.clip_sequence],
+            "clip_sequence": [
+                {
+                    **selection.model_dump(),
+                    "video_asset_id": clip_by_id[selection.clip_id].video_asset_id,
+                }
+                for selection in plan.clip_sequence
+            ],
             "subtitle_style": plan.subtitle_style,
             "bgm_style": plan.bgm_style,
             "transition_style": plan.transition_style,
@@ -232,7 +267,7 @@ class EditPlanningService:
         self,
         version_id: str,
         profile: StyleProfile,
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         selected_clips: list[ClipSegment],
         goal: str,
         strategy: str,
@@ -243,7 +278,8 @@ class EditPlanningService:
         return {
             "version_id": version_id,
             "style_profile_id": profile.id,
-            "raw_video_asset_id": raw_video_asset_id,
+            "raw_video_asset_id": raw_video_asset_ids[0],
+            "raw_video_asset_ids": raw_video_asset_ids,
             "strategy": strategy,
             "label": label,
             "goal": goal,
@@ -252,6 +288,7 @@ class EditPlanningService:
             "clip_sequence": [
                 {
                     "clip_id": clip.id,
+                    "video_asset_id": clip.video_asset_id,
                     "start_time": clip.start_time,
                     "end_time": clip.end_time,
                     "recommended_usage": clip.recommended_usage,
@@ -272,7 +309,7 @@ class EditPlanningService:
 
     def _select_clips(self, clips: list[ClipSegment], strategy: str) -> list[ClipSegment]:
         """Select clips for a planning strategy."""
-        ordered_clips = sorted(clips, key=lambda clip: clip.start_time)
+        ordered_clips = self._interleave_by_asset(clips)
         if strategy == "hook_first":
             hook_candidates = [
                 clip for clip in ordered_clips if clip.recommended_usage == "opening_candidate"
@@ -284,6 +321,18 @@ class EditPlanningService:
         if strategy == "dense_info":
             return ordered_clips[:4]
         return ordered_clips[:3]
+
+    def _interleave_by_asset(self, clips: list[ClipSegment]) -> list[ClipSegment]:
+        """Interleave clips from different raw assets so fallback plans are true mixed edits."""
+        grouped: dict[str, list[ClipSegment]] = {}
+        for clip in sorted(clips, key=lambda item: (item.video_asset_id, item.start_time)):
+            grouped.setdefault(clip.video_asset_id, []).append(clip)
+        ordered: list[ClipSegment] = []
+        while any(grouped.values()):
+            for asset_id in list(grouped.keys()):
+                if grouped[asset_id]:
+                    ordered.append(grouped[asset_id].pop(0))
+        return ordered
 
     def _hook_text(self, strategy: str, goal: str) -> str:
         """Return a placeholder hook text for an edit strategy."""
@@ -305,11 +354,12 @@ class EditPlanningService:
         """Return a placeholder title suggestion for an edit batch goal."""
         return f"{goal}：这几个细节值得先看"
 
-    def _list_clips(self, raw_video_asset_id: str) -> list[ClipSegment]:
-        """Return clip segments for a raw video asset ordered by start time."""
+    def _list_clips(self, raw_video_asset_ids: list[str]) -> list[ClipSegment]:
+        """Return clip segments for raw video assets ordered by source and start time."""
         statement = (
             select(ClipSegment)
-            .where(ClipSegment.video_asset_id == raw_video_asset_id)
+            .where(ClipSegment.video_asset_id.in_(raw_video_asset_ids))
+            .order_by(ClipSegment.video_asset_id.asc())
             .order_by(ClipSegment.start_time.asc())
         )
         return list(self.db.scalars(statement).all())
@@ -331,7 +381,7 @@ class EditPlanningService:
     def _write_llm_fallback_log(
         self,
         style_profile_id: str,
-        raw_video_asset_id: str,
+        raw_video_asset_ids: list[str],
         error_message: str,
     ) -> None:
         """Write a diagnostic log when LLM planning falls back to rules."""
@@ -339,7 +389,7 @@ class EditPlanningService:
         log_path = log_dir / f"edit-plan-fallback-{self._build_version_id('error')}.json"
         payload = {
             "style_profile_id": style_profile_id,
-            "raw_video_asset_id": raw_video_asset_id,
+            "raw_video_asset_ids": raw_video_asset_ids,
             "error": error_message,
             "fallback": "rule_based_edit_planning",
             "created_at": datetime.now(UTC).isoformat(),

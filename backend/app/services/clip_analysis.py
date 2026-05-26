@@ -130,7 +130,9 @@ class RawClipAnalysisService:
         try:
             prompt = build_clip_scoring_prompt(self._clip_payloads(segments), goal)
             response = self.llm_client.generate_json(CLIP_SCORING_SYSTEM_PROMPT, prompt)
-            batch = LlmClipAssessmentBatch.model_validate(response)
+            batch = LlmClipAssessmentBatch.model_validate(
+                self._extract_clip_assessment_batch(response)
+            )
             assessment_by_clip_id = {assessment.clip_id: assessment for assessment in batch.clips}
             for segment in segments:
                 assessment = assessment_by_clip_id.get(segment.id)
@@ -139,6 +141,7 @@ class RawClipAnalysisService:
                 segment.scores_json = json.dumps(
                     {
                         **assessment.scores.model_dump(mode="json"),
+                        "source": "llm",
                         "llm_reason": assessment.reason,
                         "selling_points": assessment.selling_points,
                         "pain_points": assessment.pain_points,
@@ -151,6 +154,24 @@ class RawClipAnalysisService:
                 segment.recommended_usage = assessment.recommended_usage
         except (LlmError, ValueError) as exc:
             self._write_llm_fallback_log(str(exc))
+
+    def _extract_clip_assessment_batch(self, response: dict) -> dict:
+        """Return the clip assessment batch from common LLM JSON shapes.
+
+        Args:
+            response: Parsed JSON object returned by the LLM.
+        """
+        clips = response.get("clips")
+        if isinstance(clips, list):
+            return response
+        for key in ("clip_assessments", "assessments", "segments"):
+            nested = response.get(key)
+            if isinstance(nested, list):
+                return {"clips": nested}
+        batch = response.get("batch")
+        if isinstance(batch, dict):
+            return self._extract_clip_assessment_batch(batch)
+        return response
 
     def _clip_payloads(self, segments: list[ClipSegment]) -> list[dict]:
         """Return compact clip dictionaries for LLM scoring."""

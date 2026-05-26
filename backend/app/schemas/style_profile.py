@@ -1,8 +1,10 @@
 """Style profile API schemas."""
 
+import json
 from datetime import datetime
+from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class StyleProfileCreateRequest(BaseModel):
@@ -22,6 +24,17 @@ class StyleProfileResponse(BaseModel):
     profile_json_path: str = Field(description="Path to the generated profile JSON artifact.")
     created_at: datetime = Field(description="Time when the profile was created.")
 
+    @computed_field
+    @property
+    def generated_by(self) -> str:
+        """Return the profile generation source from the artifact JSON."""
+        try:
+            artifact = json.loads(Path(self.profile_json_path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return "unknown"
+        value = artifact.get("generated_by", "rule_based")
+        return value if isinstance(value, str) else "unknown"
+
     model_config = {"from_attributes": True}
 
 
@@ -38,4 +51,3 @@ class StyleProfileArtifact(BaseModel):
     average_keyframe_count: float = Field(description="Average extracted keyframe count.")
     editing_notes: list[str] = Field(description="Deterministic MVP observations.")
     created_at: datetime = Field(description="Artifact creation time.")
-

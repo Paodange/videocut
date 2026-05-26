@@ -44,7 +44,15 @@ def isolated_app(tmp_path: Path) -> Generator[None]:
             db.close()
 
     original_storage_root = settings.storage_root
+    original_enable_transcription = settings.enable_transcription
+    original_enable_scene_detection = settings.enable_scene_detection
+    original_enable_visual_analysis = settings.enable_visual_analysis
+    original_llm_enabled = settings.llm_enabled
     settings.storage_root = tmp_path / "storage"
+    settings.enable_transcription = False
+    settings.enable_scene_detection = False
+    settings.enable_visual_analysis = False
+    settings.llm_enabled = False
     StorageManager(settings.storage_root).ensure_layout()
     app.dependency_overrides[get_db] = override_get_db
 
@@ -53,4 +61,7 @@ def isolated_app(tmp_path: Path) -> Generator[None]:
     finally:
         app.dependency_overrides.clear()
         settings.storage_root = original_storage_root
-
+        settings.enable_transcription = original_enable_transcription
+        settings.enable_scene_detection = original_enable_scene_detection
+        settings.enable_visual_analysis = original_enable_visual_analysis
+        settings.llm_enabled = original_llm_enabled

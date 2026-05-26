@@ -1,5 +1,7 @@
 import {
   BarChart3,
+  CheckCircle2,
+  Download,
   FileUp,
   Film,
   Play,
@@ -45,6 +47,15 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function formatTime(value: string): string {
+  return new Date(value).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
 export function App() {
   const [publishedAssets, setPublishedAssets] = useState<VideoAsset[]>([]);
   const [rawAssets, setRawAssets] = useState<VideoAsset[]>([]);
@@ -54,7 +65,7 @@ export function App() {
   const [reports, setReports] = useState<OptimizationReport[]>([]);
   const [selectedPublishedIds, setSelectedPublishedIds] = useState<Set<string>>(new Set());
   const [selectedProfileId, setSelectedProfileId] = useState("");
-  const [selectedRawId, setSelectedRawId] = useState("");
+  const [selectedRawIds, setSelectedRawIds] = useState<Set<string>>(new Set());
   const [goal, setGoal] = useState("带货");
   const [status, setStatus] = useState("准备就绪");
   const [busy, setBusy] = useState(false);
@@ -62,6 +73,11 @@ export function App() {
   const latestProfileId = useMemo(
     () => selectedProfileId || styleProfiles[0]?.id || "",
     [selectedProfileId, styleProfiles]
+  );
+  const selectedRawIdList = useMemo(() => Array.from(selectedRawIds), [selectedRawIds]);
+  const latestRenderedVersion = useMemo(
+    () => editVersions.find((version) => version.status === "rendered"),
+    [editVersions]
   );
 
   async function refreshAll(): Promise<void> {
@@ -81,7 +97,7 @@ export function App() {
     setPerformanceRecords(performance);
     setReports(optimizationReports);
     setSelectedProfileId((current) => current || profiles[0]?.id || "");
-    setSelectedRawId((current) => current || raw[0]?.id || "");
+    setSelectedRawIds((current) => current);
   }
 
   useEffect(() => {
@@ -114,15 +130,21 @@ export function App() {
   }
 
   function togglePublished(assetId: string): void {
-    setSelectedPublishedIds((current) => {
-      const next = new Set(current);
-      if (next.has(assetId)) {
-        next.delete(assetId);
-      } else {
-        next.add(assetId);
-      }
-      return next;
-    });
+    setSelectedPublishedIds((current) => toggleSetValue(current, assetId));
+  }
+
+  function toggleRaw(assetId: string): void {
+    setSelectedRawIds((current) => toggleSetValue(current, assetId));
+  }
+
+  function toggleSetValue(current: Set<string>, value: string): Set<string> {
+    const next = new Set(current);
+    if (next.has(value)) {
+      next.delete(value);
+    } else {
+      next.add(value);
+    }
+    return next;
   }
 
   return (
@@ -130,7 +152,7 @@ export function App() {
       <header className="topbar">
         <div>
           <h1>VideoCut</h1>
-          <p>AI 短视频生产与数据优化控制台</p>
+          <p>短视频分析、混剪、渲染、复盘</p>
         </div>
         <button className="icon-button" disabled={busy} onClick={() => runTask("刷新", refreshAll)}>
           <RefreshCcw size={18} />
@@ -143,101 +165,143 @@ export function App() {
         <span>{status}</span>
       </section>
 
-      <section className="grid">
-        <Panel icon={<Upload size={18} />} title="历史视频">
-          <label className="upload-box">
-            <FileUp size={18} />
-            上传已发布视频
-            <input accept="video/*" type="file" onChange={(event) => handleUpload(event, "published")} />
-          </label>
+      <section className="overview">
+        <StepState index="1" label="风格画像" ready={styleProfiles.length > 0} />
+        <StepState index="2" label="素材片段" ready={selectedRawIds.size > 0} />
+        <StepState index="3" label="剪辑方案" ready={editVersions.length > 0} />
+        <StepState index="4" label="成片下载" ready={Boolean(latestRenderedVersion)} />
+      </section>
+
+      <section className="workflow">
+        <Panel
+          action={
+            <label className="upload-button">
+              <FileUp size={16} />
+              上传
+              <input
+                accept="video/*"
+                type="file"
+                onChange={(event) => handleUpload(event, "published")}
+              />
+            </label>
+          }
+          icon={<Upload size={18} />}
+          meta={`${selectedPublishedIds.size} 已选 / ${publishedAssets.length} 已上传`}
+          step="1"
+          title="历史视频"
+        >
           <AssetList
             assets={publishedAssets}
             selectedIds={selectedPublishedIds}
             onToggle={togglePublished}
           />
-          <button
-            disabled={busy || selectedPublishedIds.size === 0}
-            onClick={() =>
+          <div className="button-row">
+            <button
+              disabled={busy || selectedPublishedIds.size === 0}
+              onClick={() =>
               runTask("分析历史视频", async () => {
                 for (const assetId of selectedPublishedIds) {
-                  await analyzePublished(assetId);
+                  const analysis = await analyzePublished(assetId);
+                  if (analysis.status === "failed") {
+                    throw new Error(analysis.error_message || "历史视频分析失败");
+                  }
                 }
               })
             }
-          >
-            <Wand2 size={16} />
-            分析选中视频
-          </button>
-          <button
-            disabled={busy || selectedPublishedIds.size === 0}
-            onClick={() =>
-              runTask("生成风格画像", async () => {
-                await createStyleProfile(Array.from(selectedPublishedIds));
-              })
-            }
-          >
-            <BarChart3 size={16} />
-            生成风格画像
-          </button>
+            >
+              <Wand2 size={16} />
+              分析
+            </button>
+            <button
+              disabled={busy || selectedPublishedIds.size === 0}
+              onClick={() =>
+                runTask("生成风格画像", async () => {
+                  await createStyleProfile(Array.from(selectedPublishedIds));
+                })
+              }
+            >
+              <BarChart3 size={16} />
+              生成画像
+            </button>
+          </div>
           <ArtifactList
-            emptyText="暂无风格画像"
-            items={styleProfiles.slice(0, 3).map((profile) => ({
+            emptyText="暂无画像"
+            items={styleProfiles.slice(0, 5).map((profile) => ({
               id: profile.id,
-              label: profile.id,
+              label: `${formatTime(profile.created_at)} · ${sourceLabel(profile.generated_by)}`,
               href: styleProfileDownloadUrl(profile.id),
-              action: "画像"
+              action: "下载"
             }))}
           />
         </Panel>
 
-        <Panel icon={<Film size={18} />} title="原始素材">
-          <label className="upload-box">
-            <FileUp size={18} />
-            上传主播素材
-            <input accept="video/*" type="file" onChange={(event) => handleUpload(event, "raw")} />
-          </label>
-          <select value={selectedRawId} onChange={(event) => setSelectedRawId(event.target.value)}>
-            <option value="">选择原始素材</option>
-            {rawAssets.map((asset) => (
-              <option key={asset.id} value={asset.id}>
-                {asset.original_filename}
-              </option>
-            ))}
-          </select>
+        <Panel
+          action={
+            <label className="upload-button">
+              <FileUp size={16} />
+              上传
+              <input accept="video/*" type="file" onChange={(event) => handleUpload(event, "raw")} />
+            </label>
+          }
+          icon={<Film size={18} />}
+          meta={`${selectedRawIds.size} 已选 / ${rawAssets.length} 已上传`}
+          step="2"
+          title="原始素材"
+        >
+          <AssetList assets={rawAssets} selectedIds={selectedRawIds} onToggle={toggleRaw} />
           <button
-            disabled={busy || !selectedRawId}
+            className="wide-button"
+            disabled={busy || selectedRawIds.size === 0}
             onClick={() =>
-              runTask("分析原始素材", async () => {
-                await analyzeRaw(selectedRawId);
+              runTask("分析选中素材", async () => {
+                for (const assetId of selectedRawIds) {
+                  await analyzeRaw(assetId);
+                }
               })
             }
           >
             <Scissors size={16} />
             生成片段清单
           </button>
-          <AssetList assets={rawAssets} selectedIds={new Set<string>()} />
         </Panel>
 
-        <Panel icon={<Scissors size={18} />} title="剪辑方案">
-          <select value={selectedProfileId} onChange={(event) => setSelectedProfileId(event.target.value)}>
-            <option value="">选择风格画像</option>
-            {styleProfiles.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.id}
-              </option>
-            ))}
-          </select>
-          <input value={goal} onChange={(event) => setGoal(event.target.value)} />
+        <Panel
+          icon={<Scissors size={18} />}
+          meta={`${editVersions.length} 个方案`}
+          step="3"
+          title="剪辑与渲染"
+        >
+          <div className="field-stack">
+            <label>
+              风格画像
+              <select
+                value={selectedProfileId}
+                onChange={(event) => setSelectedProfileId(event.target.value)}
+              >
+                <option value="">使用最新画像</option>
+                {styleProfiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {formatTime(profile.created_at)} · {sourceLabel(profile.generated_by)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              目标
+              <input value={goal} onChange={(event) => setGoal(event.target.value)} />
+            </label>
+          </div>
           <button
-            disabled={busy || !latestProfileId || !selectedRawId}
+            className="wide-button"
+            disabled={busy || !latestProfileId || selectedRawIds.size === 0}
             onClick={() =>
               runTask("生成剪辑方案", async () => {
-                await createEditVersions(latestProfileId, selectedRawId, goal);
+                await createEditVersions(latestProfileId, selectedRawIdList, goal);
               })
             }
           >
             <Wand2 size={16} />
-            生成 3 个方案
+            生成 3 个混剪方案
           </button>
           <VersionList
             versions={editVersions}
@@ -249,10 +313,27 @@ export function App() {
           />
         </Panel>
 
-        <Panel icon={<BarChart3 size={18} />} title="数据复盘">
-          <label className="upload-box">
-            <FileUp size={18} />
-            导入表现数据
+        <Panel
+          icon={<BarChart3 size={18} />}
+          meta={`${performanceRecords.length} 条数据 / ${reports.length} 份报告`}
+          step="4"
+          title="下载与复盘"
+        >
+          {latestRenderedVersion ? (
+            <a
+              className="primary-download"
+              download
+              href={renderedVideoDownloadUrl(latestRenderedVersion.id)}
+            >
+              <Download size={18} />
+              下载最新成片
+            </a>
+          ) : (
+            <div className="empty-state">暂无已渲染成片</div>
+          )}
+          <label className="upload-button secondary-upload">
+            <FileUp size={16} />
+            导入数据
             <input
               accept=".csv,.xlsx,.xlsm"
               type="file"
@@ -269,6 +350,7 @@ export function App() {
             />
           </label>
           <button
+            className="wide-button"
             disabled={busy || !latestProfileId}
             onClick={() =>
               runTask("生成优化报告", async () => {
@@ -279,8 +361,6 @@ export function App() {
             <Play size={16} />
             生成优化报告
           </button>
-          <MetricRow label="表现记录" value={performanceRecords.length.toString()} />
-          <MetricRow label="优化报告" value={reports.length.toString()} />
           <ArtifactList
             emptyText="暂无优化报告"
             items={reports.slice(0, 4).map((report) => ({
@@ -296,13 +376,36 @@ export function App() {
   );
 }
 
-function Panel(props: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+function StepState(props: { index: string; label: string; ready: boolean }) {
+  return (
+    <div className={props.ready ? "step-state ready" : "step-state"}>
+      <span>{props.ready ? <CheckCircle2 size={16} /> : props.index}</span>
+      <strong>{props.label}</strong>
+    </div>
+  );
+}
+
+function Panel(props: {
+  action?: React.ReactNode;
+  icon: React.ReactNode;
+  meta: string;
+  step: string;
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="panel">
-      <h2>
-        {props.icon}
-        {props.title}
-      </h2>
+      <div className="panel-heading">
+        <div>
+          <span className="step-chip">{props.step}</span>
+          <h2>
+            {props.icon}
+            {props.title}
+          </h2>
+          <p>{props.meta}</p>
+        </div>
+        {props.action}
+      </div>
       {props.children}
     </section>
   );
@@ -349,7 +452,9 @@ function VersionList(props: {
       {props.versions.slice(0, 6).map((version) => (
         <div className="list-item" key={version.id}>
           <span>{version.id}</span>
-          <small>{version.status}</small>
+          <small>
+            {version.status} · {sourceLabel(version.generated_by)}
+          </small>
           <button disabled={version.status === "rendered"} onClick={() => props.onRender(version.id)}>
             渲染
           </button>
@@ -406,4 +511,14 @@ function MetricRow(props: { label: string; value: string }) {
       <strong>{props.value}</strong>
     </div>
   );
+}
+
+function sourceLabel(source: string): string {
+  if (source === "llm") {
+    return "LLM";
+  }
+  if (source === "rule_based") {
+    return "规则";
+  }
+  return source || "未知";
 }

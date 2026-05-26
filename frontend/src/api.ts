@@ -13,6 +13,7 @@ export interface StyleProfile {
   id: string;
   profile_json_path: string;
   created_at: string;
+  generated_by: string;
 }
 
 export interface ClipSegment {
@@ -21,6 +22,15 @@ export interface ClipSegment {
   start_time: number;
   end_time: number;
   recommended_usage: string;
+  score_source: string;
+}
+
+export interface VideoAnalysis {
+  id: string;
+  video_asset_id: string;
+  status: "pending" | "completed" | "failed";
+  analysis_json_path: string;
+  error_message: string | null;
 }
 
 export interface EditVersion {
@@ -30,6 +40,7 @@ export interface EditVersion {
   output_file_path: string | null;
   status: "planned" | "rendered" | "failed";
   created_at: string;
+  generated_by: string;
 }
 
 export interface PerformanceRecord {
@@ -77,8 +88,8 @@ export function assetDownloadUrl(assetId: string): string {
   return `/api/v1/assets/${assetId}/download`;
 }
 
-export async function analyzePublished(assetId: string): Promise<void> {
-  await request(`/analysis/published/${assetId}`, { method: "POST" });
+export async function analyzePublished(assetId: string): Promise<VideoAnalysis> {
+  return request<VideoAnalysis>(`/analysis/published/${assetId}`, { method: "POST" });
 }
 
 export async function createStyleProfile(assetIds: string[]): Promise<StyleProfile> {
@@ -103,7 +114,7 @@ export async function analyzeRaw(assetId: string): Promise<{ segments: ClipSegme
 
 export async function createEditVersions(
   styleProfileId: string,
-  rawVideoAssetId: string,
+  rawVideoAssetIds: string[],
   goal: string
 ): Promise<{ versions: EditVersion[] }> {
   return request<{ versions: EditVersion[] }>("/edit-versions", {
@@ -111,7 +122,7 @@ export async function createEditVersions(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       style_profile_id: styleProfileId,
-      raw_video_asset_id: rawVideoAssetId,
+      raw_video_asset_ids: rawVideoAssetIds,
       goal
     })
   });

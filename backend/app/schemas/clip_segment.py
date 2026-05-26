@@ -1,8 +1,9 @@
 """Raw clip segment API schemas."""
 
+import json
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class ClipSegmentResponse(BaseModel):
@@ -18,6 +19,17 @@ class ClipSegmentResponse(BaseModel):
     recommended_usage: str = Field(description="Recommended use for the segment.")
     created_at: datetime = Field(description="Time when the segment was created.")
 
+    @computed_field
+    @property
+    def score_source(self) -> str:
+        """Return whether clip scores were produced by LLM or rule logic."""
+        try:
+            scores = json.loads(self.scores_json)
+        except json.JSONDecodeError:
+            return "unknown"
+        value = scores.get("source", "rule_based")
+        return value if isinstance(value, str) else "unknown"
+
     model_config = {"from_attributes": True}
 
 
@@ -27,4 +39,3 @@ class ClipInventoryResponse(BaseModel):
     video_asset_id: str = Field(description="Raw video asset ID.")
     inventory_json_path: str = Field(description="Path to generated clip inventory JSON.")
     segments: list[ClipSegmentResponse] = Field(description="Generated clip segments.")
-

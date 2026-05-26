@@ -27,18 +27,23 @@ class FFmpegEditRenderer:
         """
         self.ffmpeg_path = ffmpeg_path or settings.ffmpeg_path
 
-    def render(self, source_video_path: Path, edit_plan: dict, output_path: Path) -> Path:
+    def render(
+        self,
+        source_video_paths: dict[str, Path],
+        edit_plan: dict,
+        output_path: Path,
+    ) -> Path:
         """Render an edit plan from a source video into an MP4 file.
 
         Args:
-            source_video_path: Raw source video path used by the edit plan.
+            source_video_paths: Raw video asset IDs mapped to source paths.
             edit_plan: Structured edit plan JSON payload.
             output_path: Destination MP4 path.
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         work_dir = output_path.parent / f"{output_path.stem}-parts"
         work_dir.mkdir(parents=True, exist_ok=True)
-        part_paths = self._render_parts(source_video_path, edit_plan, work_dir)
+        part_paths = self._render_parts(source_video_paths, edit_plan, work_dir)
         if not part_paths:
             raise RenderingError("Edit plan contains no clip sequence.")
         concat_file = work_dir / "concat.txt"
@@ -55,8 +60,16 @@ class FFmpegEditRenderer:
             "0",
             "-i",
             str(concat_file),
-            "-c",
-            "copy",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
             str(output_path),
         ]
         self._run(command, "Video concat failed.")
@@ -64,13 +77,18 @@ class FFmpegEditRenderer:
 
     def _render_parts(
         self,
-        source_video_path: Path,
+        source_video_paths: dict[str, Path],
         edit_plan: dict,
         work_dir: Path,
     ) -> list[Path]:
         """Render every clip sequence item into an intermediate vertical MP4."""
         part_paths: list[Path] = []
+        default_asset_id = edit_plan.get("raw_video_asset_id")
         for index, clip in enumerate(edit_plan.get("clip_sequence", []), start=1):
+            video_asset_id = clip.get("video_asset_id") or default_asset_id
+            source_video_path = source_video_paths.get(video_asset_id)
+            if source_video_path is None:
+                raise RenderingError(f"Missing source video for clip segment {index}.")
             start_time = str(clip["start_time"])
             end_time = str(clip["end_time"])
             part_path = work_dir / f"part-{index:03d}.mp4"
@@ -145,17 +163,23 @@ class EditRenderingService:
             raise RenderingError("Edit version not found.")
 
         edit_plan = self._read_json(Path(version.edit_plan_json_path))
-        raw_video_asset_id = edit_plan.get("raw_video_asset_id")
-        if not raw_video_asset_id:
+        raw_video_asset_ids = edit_plan.get("raw_video_asset_ids") or [
+            edit_plan.get("raw_video_asset_id")
+        ]
+        raw_video_asset_ids = [asset_id for asset_id in raw_video_asset_ids if asset_id]
+        if not raw_video_asset_ids:
             raise RenderingError("Edit plan does not include a raw video asset ID.")
 
-        asset = self.db.get(VideoAsset, raw_video_asset_id)
-        if asset is None:
-            raise RenderingError("Raw video asset not found.")
+        source_paths: dict[str, Path] = {}
+        for asset_id in raw_video_asset_ids:
+            asset = self.db.get(VideoAsset, asset_id)
+            if asset is None:
+                raise RenderingError(f"Raw video asset not found: {asset_id}")
+            source_paths[asset_id] = Path(asset.file_path)
 
         output_path = self.storage_manager.exports_dir / f"{version.id}.mp4"
         try:
-            rendered_path = self.renderer.render(Path(asset.file_path), edit_plan, output_path)
+            rendered_path = self.renderer.render(source_paths, edit_plan, output_path)
         except Exception as exc:
             version.status = EditVersionStatus.FAILED
             self.db.commit()

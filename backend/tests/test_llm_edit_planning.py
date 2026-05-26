@@ -26,7 +26,7 @@ class FakeLlmClient:
         clips = json.loads(user_prompt)["candidate_clips"]
         first_clip = clips[0]
         return {
-            "plans": [
+            "edit_plans": [
                 {
                     "strategy": f"llm_strategy_{index}",
                     "label": f"LLM Strategy {index}",
@@ -148,4 +148,3 @@ def test_llm_edit_planning_fallback(monkeypatch, isolated_app: None) -> None:
             assert "generated_by" not in plan
     finally:
         settings.llm_enabled = original_enabled
-

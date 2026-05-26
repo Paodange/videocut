@@ -23,7 +23,7 @@ class FakeClipScoringLlmClient:
         """
         clips = json.loads(user_prompt)["candidate_clips"]
         return {
-            "clips": [
+            "assessments": [
                 {
                     "clip_id": clip["clip_id"],
                     "scores": {
@@ -79,6 +79,7 @@ def test_llm_clip_scoring_success(monkeypatch, isolated_app: None) -> None:
             scores = json.loads(first_segment["scores_json"])
             tags = json.loads(first_segment["tags_json"])
             assert scores["usable_score"] == 0.91
+            assert scores["source"] == "llm"
             assert scores["hook_potential_score"] == 0.88
             assert scores["key_quotes"] == ["买之前先看这个坑"]
             assert tags == ["避坑", "购买决策"]
@@ -136,4 +137,3 @@ def _create_raw_asset(client: TestClient) -> str:
         files={"file": ("raw.mp4", b"fake-video-bytes", "video/mp4")},
     )
     return upload_response.json()["id"]
-

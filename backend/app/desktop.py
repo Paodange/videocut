@@ -24,6 +24,7 @@ ffprobe_path = "tools/ffmpeg/bin/ffprobe.exe"
 [ai]
 enable_transcription = false
 enable_scene_detection = false
+enable_visual_analysis = false
 transcription_model = "small"
 
 [llm]

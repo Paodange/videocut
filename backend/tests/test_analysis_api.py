@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import app
-from tests.fakes import FakeExtractor, FakeInspector
+from tests.fakes import FakeExtractor, FakeInspector, FakeTranscriber, FakeVisionAnalyzer
 
 
 def test_analyze_published_video(monkeypatch, isolated_app: None) -> None:
@@ -16,13 +16,15 @@ def test_analyze_published_video(monkeypatch, isolated_app: None) -> None:
         lambda db, storage_manager: __import__(
             "app.services.video_analysis",
             fromlist=["PublishedVideoAnalysisService"],
-        ).PublishedVideoAnalysisService(
-            db=db,
-            storage_manager=storage_manager,
-            inspector=FakeInspector(),
-            extractor=FakeExtractor(),
-        ),
-    )
+            ).PublishedVideoAnalysisService(
+                db=db,
+                storage_manager=storage_manager,
+                inspector=FakeInspector(),
+                extractor=FakeExtractor(),
+                transcriber=FakeTranscriber(),
+                visual_analyzer=FakeVisionAnalyzer(),
+            ),
+        )
 
     with TestClient(app) as client:
         upload_response = client.post(
@@ -43,6 +45,8 @@ def test_analyze_published_video(monkeypatch, isolated_app: None) -> None:
         assert artifact["width"] == 1080
         assert artifact["height"] == 1920
         assert artifact["frame_rate"] == 30.0
+        assert Path(artifact["transcript_json_path"]).exists()
+        assert Path(artifact["visual_analysis_json_path"]).exists()
         assert Path(created_analysis["audio_path"]).exists()
         assert Path(created_analysis["keyframes_dir"]).exists()
 

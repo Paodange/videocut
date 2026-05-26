@@ -1019,18 +1019,15 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "faster-whisper" },
     { name = "httpx" },
+    { name = "opencv-python" },
     { name = "openpyxl" },
     { name = "pydantic-settings" },
     { name = "python-multipart" },
+    { name = "scenedetect" },
     { name = "sqlalchemy" },
     { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.optional-dependencies]
-ai = [
-    { name = "faster-whisper" },
-    { name = "scenedetect" },
 ]
 
 [package.dev-dependencies]
@@ -1043,16 +1040,16 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
-    { name = "faster-whisper", marker = "extra == 'ai'", specifier = ">=1.1.1" },
+    { name = "faster-whisper", specifier = ">=1.2.1" },
     { name = "httpx", specifier = ">=0.27.2" },
+    { name = "opencv-python", specifier = ">=4.13.0.92" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
     { name = "python-multipart", specifier = ">=0.0.12" },
-    { name = "scenedetect", extras = ["opencv"], marker = "extra == 'ai'", specifier = ">=0.6.5.2" },
+    { name = "scenedetect", specifier = ">=0.7" },
     { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
 ]
-provides-extras = ["ai"]
 
 [package.metadata.requires-dev]
 dev = [
